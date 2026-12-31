@@ -250,34 +250,111 @@
     tickCountdown();
     setInterval(tickCountdown, 1000);
 
-    // Optional Web Audio chime (user-initiated)
+    // Synthesized Web Audio firecracker engine (user-initiated)
     let audioCtx = null;
+    let noiseBuffer = null;
     let soundEnabled = false;
+    let lastBlastAt = 0;
     const soundBtn = document.getElementById("sound-btn");
 
-    function playChime() {
-      if (!soundEnabled) return;
+    function ensureAudio() {
       audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      if (!noiseBuffer) {
+        const len = audioCtx.sampleRate * 1.2;
+        noiseBuffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+        const data = noiseBuffer.getChannelData(0);
+        for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      }
+    }
+
+    function playLaunchWhoosh() {
+      if (!soundEnabled) return;
+      ensureAudio();
       const now = audioCtx.currentTime;
-      const osc = audioCtx.createOscillator();
+      const src = audioCtx.createBufferSource();
+      src.buffer = noiseBuffer;
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = "bandpass";
+      filter.Q.value = 3.5;
+      filter.frequency.setValueAtTime(550, now);
+      filter.frequency.exponentialRampToValueAtTime(2200, now + 0.32);
+
       const gain = audioCtx.createGain();
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(523.25 + Math.random() * 260, now);
-      osc.frequency.exponentialRampToValueAtTime(1046.5, now + 0.18);
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.exponentialRampToValueAtTime(0.06, now + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
-      osc.connect(gain);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.045, now + 0.08);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.36);
+
+      src.connect(filter);
+      filter.connect(gain);
       gain.connect(audioCtx.destination);
+      src.start(now);
+      src.stop(now + 0.38);
+    }
+
+    function playFirecracker(ring = false) {
+      if (!soundEnabled) return;
+      ensureAudio();
+      const now = audioCtx.currentTime;
+      if (now - lastBlastAt < 0.07) return;
+      lastBlastAt = now;
+
+      // Low chest thump
+      const osc = audioCtx.createOscillator();
+      const oscGain = audioCtx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(145 + Math.random() * 45, now);
+      osc.frequency.exponentialRampToValueAtTime(34, now + 0.22);
+      oscGain.gain.setValueAtTime(0.24, now);
+      oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+      osc.connect(oscGain);
+      oscGain.connect(audioCtx.destination);
       osc.start(now);
-      osc.stop(now + 0.48);
+      osc.stop(now + 0.28);
+
+      // Blast noise + crackle tail
+      const noise = audioCtx.createBufferSource();
+      noise.buffer = noiseBuffer;
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = "highpass";
+      filter.frequency.setValueAtTime(ring ? 1400 : 900, now);
+
+      const nGain = audioCtx.createGain();
+      nGain.gain.setValueAtTime(0.22, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + (ring ? 0.55 : 0.35));
+
+      noise.connect(filter);
+      filter.connect(nGain);
+      nGain.connect(audioCtx.destination);
+      noise.start(now);
+      noise.stop(now + 0.6);
+
+      // Staggered mini-pops
+      const pops = ring ? 6 : 3;
+      for (let i = 0; i < pops; i++) {
+        const t = now + 0.06 + Math.random() * 0.32;
+        const pop = audioCtx.createBufferSource();
+        pop.buffer = noiseBuffer;
+        const bp = audioCtx.createBiquadFilter();
+        bp.type = "bandpass";
+        bp.frequency.setValueAtTime(2200 + Math.random() * 2800, t);
+        bp.Q.value = 2.2;
+        const pGain = audioCtx.createGain();
+        pGain.gain.setValueAtTime(0.09, t);
+        pGain.gain.exponentialRampToValueAtTime(0.001, t + 0.045);
+        pop.connect(bp);
+        bp.connect(pGain);
+        pGain.connect(audioCtx.destination);
+        pop.start(t);
+        pop.stop(t + 0.05);
+      }
     }
 
     soundBtn.addEventListener("click", () => {
       soundEnabled = !soundEnabled;
       soundBtn.textContent = soundEnabled ? "Sound: On" : "Sound: Off";
       soundBtn.setAttribute("aria-pressed", String(soundEnabled));
-      if (soundEnabled) playChime();
+      if (soundEnabled) playFirecracker(true);
     });
 
     // Sky canvas: stars + rockets + ring bursts + trail sparks
@@ -337,7 +414,7 @@
           color: i % 3 === 0 ? secondary : primary
         });
       }
-      playChime();
+      playFirecracker(ring);
     }
 
     function launchRocket(tx, ty, ring = false) {
@@ -350,6 +427,7 @@
         color: palette[Math.floor(Math.random() * palette.length)],
         ring
       });
+      playLaunchWhoosh();
     }
 
     function triggerFinale(count = 5) {
@@ -375,7 +453,6 @@
       ctx.fillStyle = "rgba(4, 7, 17, 0.22)";
       ctx.fillRect(0, 0, width, height);
 
-      // Twinkling stars
       for (const st of stars) {
         st.phase += st.speed;
         const alpha = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(st.phase));
@@ -397,7 +474,6 @@
         }
       }
 
-      // Rockets
       for (let i = rockets.length - 1; i >= 0; i--) {
         const r = rockets[i];
         r.x += (r.tx - r.x) * 0.045;
@@ -416,7 +492,6 @@
         }
       }
 
-      // Sparks with trails
       for (let i = sparks.length - 1; i >= 0; i--) {
         const p = sparks[i];
         p.px = p.x;
